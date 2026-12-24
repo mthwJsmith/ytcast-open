@@ -167,11 +167,6 @@ mod real {
             Ok(())
         }
 
-        pub async fn single(&mut self, mode: &str) -> Result<()> {
-            self.command(&format!("single {mode}")).await?;
-            Ok(())
-        }
-
         pub async fn consume(&mut self, mode: &str) -> Result<()> {
             self.command(&format!("consume {mode}")).await?;
             Ok(())
@@ -380,10 +375,6 @@ mod mock {
 
         pub async fn setvol(&mut self, vol: u32) -> Result<()> {
             tracing::info!("[mock-mpd] setvol {vol}");
-            Ok(())
-        }
-
-        pub async fn single(&mut self, _mode: &str) -> Result<()> {
             Ok(())
         }
 
