@@ -59,6 +59,11 @@ pub struct Config {
     /// Screen ID for the YouTube Music ("m" theme) Lounge session.
     #[serde(default)]
     pub screen_id_m: String,
+    /// Secrets YouTube issues together with each screen ID.
+    #[serde(default)]
+    pub screen_id_secret: String,
+    #[serde(default)]
+    pub screen_id_secret_m: String,
 }
 
 impl Config {
@@ -78,6 +83,8 @@ impl Config {
                     uuid: uuid::Uuid::new_v4().to_string(),
                     screen_id: String::new(),
                     screen_id_m: String::new(),
+                    screen_id_secret: String::new(),
+                    screen_id_secret_m: String::new(),
                 };
                 config.save()?;
                 tracing::info!("created new config at {}", path.display());
