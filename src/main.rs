@@ -183,13 +183,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
     // 6. Generate screen_ids on first run (one per theme)
     let mut config_changed = false;
-    if config.screen_id.is_empty() {
-        config.screen_id = lounge::generate_screen_id(&http_client).await?;
+    if config.screen_id.is_empty() || config.screen_id_secret.is_empty() {
+        (config.screen_id, config.screen_id_secret) =
+            lounge::generate_screen_id(&http_client).await?;
         config_changed = true;
         tracing::info!("[init] Generated screen_id (cl): {}", config.screen_id);
     }
-    if config.screen_id_m.is_empty() {
-        config.screen_id_m = lounge::generate_screen_id(&http_client).await?;
+    if config.screen_id_m.is_empty() || config.screen_id_secret_m.is_empty() {
+        (config.screen_id_m, config.screen_id_secret_m) =
+            lounge::generate_screen_id(&http_client).await?;
         config_changed = true;
         tracing::info!("[init] Generated screen_id (m): {}", config.screen_id_m);
     }
@@ -293,6 +295,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let lounge_cl_name = device_name.clone();
     let lounge_cl_uuid = config.uuid.clone();
     let lounge_cl_screen = config.screen_id.clone();
+    let lounge_cl_secret = config.screen_id_secret.clone();
     let player_cmd_tx_cl = player_cmd_tx.clone();
     tokio::spawn(async move {
         if let Err(e) = lounge::run_lounge(
@@ -300,6 +303,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             lounge_cl_name,
             lounge_cl_uuid,
             lounge_cl_screen,
+            lounge_cl_secret,
             "cl".to_string(),
             player_cmd_tx_cl,
             state_cl_rx,
@@ -318,12 +322,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let lounge_m_name = device_name.clone();
     let lounge_m_uuid = uuid::Uuid::new_v4().to_string(); // separate device id per session
     let lounge_m_screen = config.screen_id_m.clone();
+    let lounge_m_secret = config.screen_id_secret_m.clone();
     tokio::spawn(async move {
         if let Err(e) = lounge::run_lounge(
             lounge_m_client,
             lounge_m_name,
             lounge_m_uuid,
             lounge_m_screen,
+            lounge_m_secret,
             "m".to_string(),
             player_cmd_tx,
             state_m_rx,

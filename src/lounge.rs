@@ -125,6 +125,7 @@ struct LoungeSession {
     device_name: String,
     uuid: String,
     screen_id: String,
+    screen_id_secret: String,
     lounge_token: String,
     theme: String,
     sid: String,
@@ -140,6 +141,7 @@ impl LoungeSession {
         device_name: String,
         uuid: String,
         screen_id: String,
+        screen_id_secret: String,
         theme: String,
     ) -> Self {
         let mut rng = rand::thread_rng();
@@ -148,6 +150,7 @@ impl LoungeSession {
             device_name,
             uuid,
             screen_id,
+            screen_id_secret,
             lounge_token: String::new(),
             theme,
             sid: String::new(),
@@ -182,6 +185,8 @@ impl LoungeSession {
             ("v".into(), "2".into()),
             ("zx".into(), zx()),
             ("t".into(), "1".into()),
+            ("screenIdSecret".into(), self.screen_id_secret.clone()),
+            ("enforce_screen_id_secret_validation".into(), "true".into()),
         ]
     }
 
@@ -207,8 +212,9 @@ impl LoungeSession {
 // ---------------------------------------------------------------------------
 
 /// Generate a new screen ID. Called once; the result should be persisted.
-pub async fn generate_screen_id(client: &reqwest::Client) -> Result<String> {
-    let url = format!("{PAIRING_URL}/generate_screen_id");
+/// Returns `(screen_id, screen_id_secret)`.
+pub async fn generate_screen_id(client: &reqwest::Client) -> Result<(String, String)> {
+    let url = format!("{PAIRING_URL}/generate_screen_id?enable_screen_id_secret_generation=true");
     let resp = client.get(&url).send().await?;
     let status = resp.status();
     if !status.is_success() {
@@ -216,8 +222,13 @@ pub async fn generate_screen_id(client: &reqwest::Client) -> Result<String> {
             "generate_screen_id returned {status}"
         )));
     }
-    let text = resp.text().await?;
-    Ok(text.trim().to_owned())
+    let data: serde_json::Value = resp.json().await?;
+    match (data["screenId"].as_str(), data["screenIdSecret"].as_str()) {
+        (Some(id), Some(secret)) => Ok((id.to_owned(), secret.to_owned())),
+        _ => Err(LoungeError::Protocol(
+            "generate_screen_id: missing screenId or screenIdSecret".into(),
+        )),
+    }
 }
 
 /// Fetch a lounge token for the given screen ID.
@@ -259,6 +270,7 @@ pub async fn get_lounge_token(
 pub async fn register_pairing_code(
     client: &reqwest::Client,
     screen_id: &str,
+    screen_id_secret: &str,
     device_name: &str,
     device_id: &str,
     code: &str,
@@ -271,6 +283,11 @@ pub async fn register_pairing_code(
         messages::percent_encode_public(screen_id),
         messages::percent_encode_public(&screen_name),
         messages::percent_encode_public(device_id),
+    );
+
+    let body = format!(
+        "{body}&screenIdSecret={}&enforce_screen_id_secret_validation=true",
+        messages::percent_encode_public(screen_id_secret),
     );
 
     let resp = client
@@ -818,13 +835,14 @@ pub async fn run_lounge(
     device_name: String,
     uuid: String,
     screen_id: String,
+    screen_id_secret: String,
     theme: String,
     player_cmd_tx: mpsc::Sender<PlayerCommand>,
     state_rx: mpsc::Receiver<OutgoingMessage>,
     pairing_rx: mpsc::Receiver<String>,
     shutdown: watch::Receiver<bool>,
 ) -> Result<()> {
-    let mut session = LoungeSession::new(client.clone(), device_name, uuid, screen_id, theme);
+    let mut session = LoungeSession::new(client.clone(), device_name, uuid, screen_id, screen_id_secret, theme);
     let theme_tag = format!("[lounge:{}]", session.theme);
     let mut state_rx = state_rx;
     let mut shutdown = shutdown;
@@ -833,6 +851,7 @@ pub async fn run_lounge(
     // interrupts the long-poll. This runs independently from the session loop.
     let pair_client = client;
     let pair_screen = session.screen_id.clone();
+    let pair_secret = session.screen_id_secret.clone();
     let pair_name = session.device_name.clone();
     let pair_uuid = session.uuid.clone();
     tokio::spawn(async move {
@@ -841,6 +860,7 @@ pub async fn run_lounge(
             if let Err(e) = register_pairing_code(
                 &pair_client,
                 &pair_screen,
+                &pair_secret,
                 &pair_name,
                 &pair_uuid,
                 &code,
