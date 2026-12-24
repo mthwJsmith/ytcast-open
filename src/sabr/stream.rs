@@ -60,18 +60,6 @@ const IOS_CLIENT: InnerTubeClient = InnerTubeClient {
     android_sdk_version: None,
 };
 
-const ANDROID_CLIENT: InnerTubeClient = InnerTubeClient {
-    client_name: "ANDROID",
-    client_version: "19.44.38",
-    device_make: "Google",
-    device_model: "Pixel 8",
-    os_name: "Android",
-    os_version: "14",
-    user_agent: "com.google.android.youtube/19.44.38 (Linux; U; Android 14; en_US; Pixel 8) gzip",
-    client_name_id: 3,
-    android_sdk_version: Some(34),
-};
-
 /// YouTube Music web client. Used when ctt (credential transfer token) is
 /// available from a cast session, since IOS/ANDROID reject the ctt with HTTP 400.
 const WEB_REMIX_CLIENT: InnerTubeClient = InnerTubeClient {
@@ -86,78 +74,13 @@ const WEB_REMIX_CLIENT: InnerTubeClient = InnerTubeClient {
     android_sdk_version: None,
 };
 
-/// Regular YouTube web client. Used with GVS PoToken to bypass 60s throttle.
-/// This is what yt-dlp uses for SABR streaming.
-const WEB_CLIENT: InnerTubeClient = InnerTubeClient {
-    client_name: "WEB",
-    client_version: "2.20241126.01.00",
-    device_make: "",
-    device_model: "",
-    os_name: "",
-    os_version: "",
-    user_agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-    client_name_id: 1,
-    android_sdk_version: None,
-};
-
 // ---------------------------------------------------------------------------
 // PoToken (Proof of Origin) — fetched from bgutil-pot sidecar
 // ---------------------------------------------------------------------------
 
-/// GVS PoToken + visitor_data pair.
-/// The GVS token is content-bound (to video_id) per YouTube's 2026 experiment.
-/// visitor_data is generated locally (protobuf) to establish a session context.
+/// GVS PoToken (content-bound to video_id per YouTube's 2026 experiment).
 struct GvsToken {
     po_token: String,
-    visitor_data: String,
-}
-
-/// Generate a visitor_data string like YouTube.js does:
-/// protobuf { field1: random_11_chars, field5: unix_timestamp }
-/// then base64url-encode it.
-fn generate_visitor_data() -> String {
-    use rand::Rng;
-    let mut rng = rand::thread_rng();
-    let chars: Vec<u8> = (0..11)
-        .map(|_| {
-            let idx = rng.gen_range(0..62u8);
-            match idx {
-                0..=25 => b'A' + idx,
-                26..=51 => b'a' + (idx - 26),
-                _ => b'0' + (idx - 52),
-            }
-        })
-        .collect();
-    let random_id = String::from_utf8(chars).unwrap();
-    let timestamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_secs() as i64;
-
-    // Manual protobuf encoding:
-    // field 1 (string) = tag 0x0a, then varint length, then bytes
-    // field 5 (int64)  = tag 0x28, then varint value
-    let mut buf = Vec::with_capacity(32);
-    // field 1: tag = (1 << 3) | 2 = 0x0a
-    buf.push(0x0a);
-    buf.push(random_id.len() as u8);
-    buf.extend_from_slice(random_id.as_bytes());
-    // field 5: tag = (5 << 3) | 0 = 0x28
-    buf.push(0x28);
-    // varint encode timestamp
-    let mut val = timestamp as u64;
-    loop {
-        let byte = (val & 0x7f) as u8;
-        val >>= 7;
-        if val == 0 {
-            buf.push(byte);
-            break;
-        }
-        buf.push(byte | 0x80);
-    }
-
-    use base64::Engine;
-    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(&buf)
 }
 
 /// Fetch a PoToken from the bgutil-pot HTTP server (localhost:4416).
@@ -187,17 +110,12 @@ async fn fetch_pot_token(http: &reqwest::Client, content_binding: Option<&str>) 
     let json: serde_json::Value = resp.json().await.ok()?;
     let po_token = json["poToken"].as_str()?.to_owned();
 
-    // Generate visitor_data locally (like YouTube.js does) instead of using
-    // bgutil-pot's contentBinding field, which contains the video ID — NOT valid visitor_data.
-    let visitor_data = generate_visitor_data();
-
     tracing::info!(
-        "[sabr] got PoToken ({}...) binding={}, visitor_data={}...",
+        "[sabr] got PoToken ({}...) binding={}",
         &po_token[..po_token.len().min(20)],
         content_binding.unwrap_or("<session>"),
-        &visitor_data[..visitor_data.len().min(20)],
     );
-    Some(GvsToken { po_token, visitor_data })
+    Some(GvsToken { po_token })
 }
 
 // ---------------------------------------------------------------------------
@@ -668,7 +586,6 @@ fn choose_video_format(formats: &[AdaptiveFormat]) -> Option<&AdaptiveFormat> {
 
 #[derive(Debug, Clone)]
 struct HeaderInfo {
-    itag: i32,
     is_init_seg: bool,
     sequence_number: i32,
     start_ms: i64,
@@ -934,7 +851,6 @@ fn handle_media_header(state: &mut SabrState, data: &[u8]) -> Result<(), SabrErr
     );
 
     state.header_map.insert(header_id, HeaderInfo {
-        itag,
         is_init_seg: hdr.is_init_seg.unwrap_or(false),
         sequence_number: hdr.sequence_number.unwrap_or(0),
         start_ms,

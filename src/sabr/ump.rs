@@ -71,6 +71,7 @@ pub fn read_varint(buf: &[u8]) -> Option<(u32, usize)> {
 }
 
 /// Encode a value as a YouTube-style varint and append it to `out`.
+#[cfg(test)]
 pub fn write_varint(out: &mut Vec<u8>, value: u32) {
     if value < 128 {
         // 1 byte
